@@ -17,6 +17,12 @@ pipeline builds it only once:
    with `CMAKE_SKIP_INSTALL_ALL_DEPENDENCY=ON`, so installing and packaging do
    not rebuild the `.ozf` files.
 
+The macOS jobs also build a `.dmg` with the `Mozart2.app` application. They
+configure with `MOZART_BUNDLE_DEPENDENCIES=ON`, so that the packages include
+Homebrew's libraries and the Tcl/Tk scripts, and
+[check-macos-dmg.sh](.github/check-macos-dmg.sh) then runs the application
+from the `.dmg` with these Homebrew packages hidden.
+
 Each job uploads its packages as artifacts named after the files, e.g.
 `mozart2-2.0.2-aarch64-darwin.tar.gz`. On every run, the *Release files* job
 gathers them, checks that each platform produced its packages, and uploads a
