@@ -1,0 +1,109 @@
+name: GUI test
+
+# Installs the packages of a published release, as users get them, and
+# checks the interactive environment end to end: `oz` starts Emacs and the
+# Oz compiler, and pressing C-. C-b in a buffer holding {Browse lol} opens
+# the Oz Browser.  Screenshots and Emacs buffers are kept as artifacts.
+#
+# Same rules as ci.yml: actions pinned to commit SHAs, downloads checked
+# against known hashes, read-only token.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release to test
+        required: true
+        default: v2.1.0-rc.1
+  push:
+    branches: [ci/gui-test]
+    paths: ['.github/gui-test/**', '.github/workflows/gui-test.yml']
+
+permissions:
+  contents: read
+
+env:
+  TAG: ${{ inputs.tag || 'v2.1.0-rc.1' }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  linux:
+    name: Linux x86_64 (.deb)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the release
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dist \
+            -p '*-x86_64-linux.deb' -p SHA256SUMS
+          cd dist && sha256sum -c --ignore-missing SHA256SUMS
+
+      - name: Install
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends \
+            xvfb openbox xdotool imagemagick emacs-gtk ./dist/*.deb
+
+      - name: Test
+        env:
+          GUI_TEST_OUT: ${{ runner.temp }}/gui-test
+        run: xvfb-run -a -s '-screen 0 1280x800x24' bash .github/gui-test/linux.sh
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gui-test-linux
+          path: ${{ runner.temp }}/gui-test
+
+  windows:
+    name: Windows x86_64 (.exe)
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      EMACS_URL: https://ftp.gnu.org/gnu/emacs/windows/emacs-31/emacs-31.1.zip
+      EMACS_SHA256: 96a1018e9de877e77768ca884007f1a9df44889e9ae81ae3ca3d904b5681b8b6
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Download the release
+        shell: bash
+        run: |
+          gh release download "$TAG" -R "$GITHUB_REPOSITORY" -D dist \
+            -p '*-x86_64-windows.exe' -p SHA256SUMS
+          cd dist && sha256sum -c --ignore-missing SHA256SUMS
+
+      - name: Install Emacs
+        shell: pwsh
+        run: |
+          $zip = Join-Path $env:RUNNER_TEMP 'emacs.zip'
+          Invoke-WebRequest $env:EMACS_URL -OutFile $zip
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash
+          if ($hash -ne $env:EMACS_SHA256) { throw "emacs.zip: unexpected SHA-256 $hash" }
+          Expand-Archive $zip -DestinationPath C:\emacs
+
+      - name: Install Mozart
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\gui-test" | Out-Null
+          $exe = (Get-ChildItem dist\*-x86_64-windows.exe).FullName
+          $p = Start-Process $exe -Wait -PassThru -ArgumentList `
+            '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/LOG=$env:RUNNER_TEMP\gui-test\install.log"
+          if ($p.ExitCode -ne 0) { throw "installer exited with $($p.ExitCode)" }
+
+      - name: Test
+        shell: pwsh
+        env:
+          GUI_TEST_OUT: ${{ runner.temp }}\gui-test
+        run: .github\gui-test\windows.ps1 -EmacsDir C:\emacs
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: gui-test-windows
+          path: ${{ runner.temp }}\gui-test
