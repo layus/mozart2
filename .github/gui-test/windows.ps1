@@ -1,9 +1,12 @@
-# Starts the Oz programming interface (oz.exe, which starts Emacs), types
+# GUI smoke test of the Windows installer: installs Mozart silently with
+# Installer, starts the Oz Programming Interface (oz.exe, which starts the
+# Emacs in EmacsDir), types
 # C-. C-b in a buffer that holds {Browse lol}, and waits for the Browser.
 # The GitHub Windows runners have a logged-in desktop, so windows really
 # open, and key presses go through the Windows input queue.
 # Screenshots and Emacs reports go to $env:GUI_TEST_OUT.
 param(
+  [Parameter(Mandatory)] [string] $Installer,
   [Parameter(Mandatory)] [string] $EmacsDir
 )
 $ErrorActionPreference = 'Stop'
@@ -71,9 +74,22 @@ function Shot($name) {
 
 $emacsclient = Join-Path $EmacsDir 'bin\emacsclient.exe'
 function Ec([string] $expr) {
-  $r = & $emacsclient -w 10 --eval $expr 2>$null
-  if ($LASTEXITCODE -ne 0) { return $null }
-  return ($r -join "`n")
+  # With a hard timeout: a busy or blocked Emacs must not hang the test.
+  $psi = [System.Diagnostics.ProcessStartInfo]::new($emacsclient)
+  foreach ($a in @('-f', $env:GUI_TEST_SERVER, '--eval', $expr)) { $psi.ArgumentList.Add($a) }
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardOutput = $true
+  $psi.RedirectStandardError = $true
+  $p = [System.Diagnostics.Process]::Start($psi)
+  $stdout = $p.StandardOutput.ReadToEndAsync()
+  $null = $p.StandardError.ReadToEndAsync()
+  if (-not $p.WaitForExit(15000)) {
+    $p.Kill()
+    Write-Host "emacsclient timed out: $expr"
+    return $null
+  }
+  if ($p.ExitCode -ne 0) { return $null }
+  return $stdout.Result.Trim()
 }
 function Report($name) { Ec "(gui-test-report (quote $name))" | Out-Null }
 function WaitFor([int] $seconds, [scriptblock] $cond) {
@@ -85,6 +101,12 @@ function WaitFor([int] $seconds, [scriptblock] $cond) {
 }
 function Windows() { [Win]::Visible().GetEnumerator() | ForEach-Object { "  $($_.Key): $($_.Value)" } }
 function BrowserShown() { [Win]::Visible().Values -contains 'Oz Browser' }
+
+$Installer = (Resolve-Path $Installer).Path
+Write-Host "Installing $Installer"
+$p = Start-Process $Installer -Wait -PassThru -ArgumentList `
+  '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', "/LOG=`"$(Join-Path $out install.log)`""
+if ($p.ExitCode -ne 0) { throw "The installer exited with $($p.ExitCode)" }
 
 # Pick up what the installer put in the machine environment, as a new
 # login session would.
@@ -101,6 +123,8 @@ $env:OZEMACS = Join-Path $EmacsDir 'bin\runemacs.exe'
 $work = Join-Path $env:RUNNER_TEMP 'oz-work'
 New-Item -ItemType Directory -Force $work | Out-Null
 Copy-Item (Join-Path $here 'test.oz') $work
+$env:GUI_TEST_SERVER = Join-Path $work 'server\gui-test'
+New-Item -ItemType Directory -Force (Split-Path $env:GUI_TEST_SERVER) | Out-Null
 $harness = Join-Path $here 'harness.el'
 Start-Process -FilePath $oz -WorkingDirectory $work -ArgumentList @('-l', "`"$harness`"", 'test.oz')
 

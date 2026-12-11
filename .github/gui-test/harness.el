@@ -8,7 +8,15 @@
 (require 'server)
 (require 'cl-lib)
 
-(setq inhibit-startup-screen t)
+(setq inhibit-startup-screen t
+      use-dialog-box nil)
+;; A TCP server whose file the test chooses: emacsclient -f $GUI_TEST_SERVER
+;; then finds this Emacs however it was started (oz, oz.exe, open(1)).
+(let ((file (getenv "GUI_TEST_SERVER")))
+  (when file
+    (setq server-use-tcp t
+          server-auth-dir (file-name-directory file)
+          server-name (file-name-nondirectory file))))
 (server-start)
 
 (defun gui-test--log-command ()
@@ -53,7 +61,9 @@
 (defun gui-test-report (name)
   "Write the state of Emacs to $GUI_TEST_OUT/NAME.txt.
 NAME may be a symbol, which is easier to quote from PowerShell."
-  (let ((file (expand-file-name (format "%s.txt" name) (getenv "GUI_TEST_OUT"))))
+  (let ((file (expand-file-name (format "%s.txt" name) (getenv "GUI_TEST_OUT")))
+        ;; Never ask which coding system to use: a prompt would block Emacs.
+        (coding-system-for-write 'utf-8-unix))
     (with-temp-file file
       (insert (format "emacs: %s\nselected buffer: %s\ncompiler ready: %s\n"
                       emacs-version (gui-test-selected) (gui-test-ready)))
