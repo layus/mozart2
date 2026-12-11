@@ -43,9 +43,18 @@ case "$(uname -s)" in
     [ -x "$emacsclient" ] ||
       emacsclient=$(find /Applications/Emacs.app -name emacsclient -type f -perm -u+x | head -n1)
     shot() { screencapture -x "$GUI_TEST_OUT/$1.png" || true; }
+    # Window titles from CoreGraphics (needs only the screen recording
+    # permission, which screencapture needs too) and from System Events
+    # (needs accessibility, which some runner images deny to osascript).
     windows() {
-      osascript -e 'tell application "System Events" to get name of every window of every process' \
-        2>&1 | tr ',' '\n' | sed 's/^ *//' | grep . || true
+      {
+        osascript -l JavaScript -e 'ObjC.import("CoreGraphics");
+          ObjC.deepUnwrap(ObjC.castRefToObject(
+            $.CGWindowListCopyWindowInfo($.kCGWindowListOptionOnScreenOnly, 0)))
+            .map(w => w.kCGWindowName).filter(n => n).join("\n")' 2>&1
+        osascript -e 'tell application "System Events" to get name of every window of every process' \
+          2>&1 | tr ',' '\n'
+      } | sed 's/^ *//' | grep . || true
     }
     start() {
       echo "app: $app"
